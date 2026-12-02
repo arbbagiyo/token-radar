@@ -1,17 +1,20 @@
-// Token Radar, radar-6: the sealed snapshot in, a ranked board and a dashboard out.
+// Token Radar, radar-7: sealed snapshot in, ranked board and dashboard out.
 //
-// Node 22, standard library only, no network. It reads /input/snapshot.json (or --input
-// <snapshot.json|directory>), scores every rankable pre-token protocol with the model in
-// lib/model.ts — a size curve fit on the stand-alone traded comps, every extra term tested
-// held-out (leave-one-out and walk-forward, five-fold reported) and kept only when both
-// selection tests improve, forward token odds from a Weibull time-to-record model on the
-// dated peers, ranges from the held-out residuals, and a costed farm verdict on every row —
-// writes the ranked board to /output/board.json and the dashboard's data to /output/data.js,
-// copies dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the
-// vendored make.fun library. Two runs write the same bytes: the model is a pure function of
-// the snapshot, every sort has a slug tie-break, and the bootstrap uses a fixed seed. The run
-// prints the model's own held-out evidence, so a bad calibration is visible in the log
-// instead of hiding in the board.
+// Node 22, standard library only, no network. Reads /input/snapshot.json
+// (or --input <snapshot.json|directory>), scores every rankable pre-token
+// protocol with lib/model.ts — size curve on the stand-alone traded comps,
+// every extra term tested held-out four ways (leave-one-out, walk-forward,
+// five-fold by size, five-fold inside TVL bands) and kept only when both
+// selection tests improve, per-band conformal ranges calibrated on the
+// held-out residuals, forward token odds from a Weibull time-to-record fit,
+// and a farm verdict costed on each protocol's own chain — then writes
+// /output/board.json, /output/data.js, copies dashboard/ and screenshots/
+// to /output, and writes /output/dossier.json with the vendored library.
+//
+// Two runs write the same bytes: the model is a pure function of the
+// snapshot, every sort has a slug tie-break, and the bootstrap seed is
+// fixed. The run log prints the held-out evidence, so a bad calibration is
+// visible in the log instead of hiding in the board.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -24,12 +27,10 @@ import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
-/** The scorer's own caps (reference/gate.json): the text cap shapes the bytes, the rest refuse. */
 const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** --name <value> out of the arguments, or the fallback. */
 function arg(name: string, fallback: string): string {
   const at = process.argv.indexOf(`--${name}`);
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
@@ -55,12 +56,10 @@ if (issue !== null) {
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-const dataText = dataScript(radar);
-writeFileSync(join(out, 'data.js'), dataText);
+writeFileSync(join(out, 'data.js'), dataScript(radar));
 
-// The dashboard must render exactly what board.json carries: read data.js back and refuse when
-// a row's slug, implied value or farm plan differs from the board it was written from, or when
-// the checksum the page recomputes would not match the one main.ts wrote.
+// Read data.js back: the page must render exactly what board.json carries,
+// and the checksum it recomputes must be the one written here.
 const readBack = JSON.parse(readFileSync(join(out, 'data.js'), 'utf8').replace(/^window\.RADAR=/, '').replace(/;\s*$/, ''));
 if (
   !Array.isArray(readBack.rows) ||
@@ -80,7 +79,6 @@ if (readBack.checksum !== radar.checksum) {
   process.exit(1);
 }
 
-/** Copy one directory's regular files into `to`, skipping names that start with a dot. */
 function copyFiles(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
   mkdirSync(to, { recursive: true });
@@ -108,7 +106,6 @@ for (const name of shots) {
   }
 }
 
-// The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
 const top = board[0]!;
@@ -116,14 +113,18 @@ const bottom = board[board.length - 1]!;
 const fit = radar.size_fit;
 const value = radar.value;
 const odds = radar.odds;
+const bandText = value.conformal_bands
+  .map((b) => `${b.band} x${b.half_width_factor} (${b.comps} comps, LOO ${Math.round(b.coverage_loo * 100)}%, WF ${Math.round(b.coverage_walk_forward * 100)}% of ${b.walk_forward_comps})`)
+  .join('; ');
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.offlist_size} off-list, ${radar.comp_size} comps)\n` +
     `token radar: size curve log10 ratio = ${fit.intercept} + ${fit.slope} x log10 TVL, fit on ${fit.members} stand-alone comps\n` +
-    `token radar: value terms kept: ${value.kept_terms.length === 0 ? 'none — size curve only' : value.kept_terms.join(', ')}; LOO miss x${value.final_loo_miss} (flat x${value.flat_loo_miss}), walk-forward x${value.final_walk_forward_miss} (flat x${value.flat_walk_forward_miss}), five-fold x${value.final_five_fold_miss}\n` +
+    `token radar: value terms kept: ${value.kept_terms.length === 0 ? 'none — size curve only' : value.kept_terms.join(', ')}; LOO miss x${value.final_loo_miss} (flat x${value.flat_loo_miss}), walk-forward x${value.final_walk_forward_miss} (flat x${value.flat_walk_forward_miss}), five-fold x${value.final_five_fold_miss}, band-fold x${value.final_band_fold_miss}\n` +
     `token radar: level factor x${value.level_factor} (${value.level_applied ? 'applied, LOO improved' : 'not applied'}; median signed log error ${value.level_median_signed_log_error})\n` +
     `token radar: odds terms kept: ${odds.kept_terms.join(', ') || 'none (age only)'}; Weibull shape ${odds.weibull_shape}, scale ${odds.weibull_scale_years}y; Brier ten-fold ${odds.brier_ten_fold} vs base ${odds.base_brier_ten_fold}, walk-forward ${odds.brier_walk_forward} vs base ${odds.base_brier_walk_forward}\n` +
     `token radar: odds peer set ${odds.peer_set}: ${odds.peer_set_note}\n` +
     `token radar: ranges P25-P75 cover ${Math.round(value.coverage_p25_p75_loo * 100)}% LOO / ${Math.round(value.coverage_p25_p75_walk_forward * 100)}% walk-forward (stated 50%); P10-P90 cover ${Math.round(value.coverage_p10_p90_loo * 100)}% / ${Math.round(value.coverage_p10_p90_walk_forward * 100)}% (stated 80%)\n` +
+    `token radar: conformal ${Math.round(value.conformal_stated * 100)}% per TVL band: ${bandText}; global half-width x${Math.pow(10, value.conformal_global_half_width).toFixed(2)} covers ${Math.round(value.conformal_global_coverage_loo * 100)}% LOO / ${Math.round(value.conformal_global_coverage_walk_forward * 100)}% walk-forward\n` +
     `token radar: verdicts FARM ${radar.verdict_counts.FARM}, THIN ${radar.verdict_counts.THIN}, SKIP ${radar.verdict_counts.SKIP}; checksum ${radar.checksum}\n` +
     `token radar: rank 1 ${top.slug} at $${top.implied_value_usd.toLocaleString('en-US')}, rank ${board.length} ${bottom.slug} at $${bottom.implied_value_usd.toLocaleString('en-US')}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
